@@ -171,14 +171,9 @@ public class Instantiation implements CommandLineRunner {
                 "B01"
         );
 
-        BookCopy bc4 = new BookCopy(
-                b3,
-                Availability.RESERVED,
-                "C05"
-        );
 
         bookCopyRepository.saveAll(
-                Arrays.asList(bc1, bc2, bc3, bc4)
+                Arrays.asList(bc1, bc2, bc3)
         );
     }
 }

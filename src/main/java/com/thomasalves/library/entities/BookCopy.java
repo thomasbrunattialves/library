@@ -40,7 +40,7 @@ public class BookCopy {
         return loans;
     }
 
-    public void setLoans(Loan loans) {
+    public void addLoans(Loan loans) {
         this.loans.add(loans);
     }
 
