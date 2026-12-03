@@ -186,6 +186,7 @@ public class LoanServiceTest {
         verify(reservationService).findNextPendingReservation(bookCopyId, today);
         verifyNoInteractions(entityManager, loanRepository);
     }
+
     @Test
     void shouldCreateLoanWhenBookCopyIsAvailableAndNoReservationsExist() {
         // Arrange
@@ -230,6 +231,7 @@ public class LoanServiceTest {
         verifyNoInteractions(entityManager);
 
     }
+
     @Test
     void shouldReduceLoanDueDateWhenNextReservationExists() {
         // Arrange
@@ -341,6 +343,7 @@ public class LoanServiceTest {
         verify(reservationService).calculatePlannedReturnDate(normalDueDate, scheduledPickupDate.minusDays(1));
         verifyNoInteractions(entityManager, loanRepository);
     }
+
     @Test
     void shouldThrowExceptionWhenLoanDoesNotExist() {
         // Arrange
@@ -357,6 +360,7 @@ public class LoanServiceTest {
         verifyNoMoreInteractions(loanRepository);
 
     }
+
     @Test
     void shouldThrowExceptionWhenBookCopyDoesNotExistDuringReturn() {
         // Arrange
@@ -449,6 +453,7 @@ public class LoanServiceTest {
         verifyNoInteractions(userService, reservationService);
         verifyNoMoreInteractions(loanRepository, bookCopyService);
     }
+
     @Test
     void shouldReturnLoanSuccessfullyWhenLoanIsActive() {
         // Arrange
@@ -486,6 +491,7 @@ public class LoanServiceTest {
         verifyNoMoreInteractions(loanRepository, bookCopyService);
 
     }
+
     @Test
     void shouldThrowExceptionWhenLoanStatusChangesDuringRefresh() {
         // Arrange
@@ -518,7 +524,7 @@ public class LoanServiceTest {
         assertEquals(LoanStatus.RETURNED, loan.getStatus());
         assertEquals(Availability.CHECKED_OUT, bookCopy.getAvailability());
 
-        verify(loanRepository,never()).save(loan);
+        verify(loanRepository, never()).save(loan);
         verify(loanRepository).findById(loanId);
         verify(bookCopyService).findByIdForUpdate(bookCopyId);
         verify(loanRepository).findByIdForUpdate(loanId);
@@ -526,6 +532,450 @@ public class LoanServiceTest {
         verifyNoInteractions(userService, reservationService);
         verifyNoMoreInteractions(loanRepository, bookCopyService);
 
+    }
+
+    @Test
+    void shouldThrowExceptionWhenReservationDoesNotExistDuringPickup() {
+        // Arrange
+        Long reservationId = 1L;
+
+        when(reservationService.findById(reservationId))
+                .thenThrow(new ObjectNotFoundException("Reservation not found with id: " + reservationId));
+        // Act & Assert
+
+        ObjectNotFoundException exception = assertThrows(ObjectNotFoundException.class, () -> {
+            loanService.pickupReservation(reservationId);
+        });
+
+        assertEquals("Reservation not found with id: " + reservationId, exception.getMessage());
+        verify(reservationService).findById(reservationId);
+        verifyNoInteractions(bookCopyService, entityManager, userService, loanRepository);
+        verifyNoMoreInteractions(reservationService);
+
+    }
+
+    @Test
+    void shouldThrowExceptionWhenBookIsNotActiveDuringPickup() {
+        // Arrange
+        Long reservationId = 1L;
+        Long bookCopyId = 2L;
+        Reservation reservation = new Reservation();
+        reservation.setId(reservationId);
+
+        BookCopy bookCopy = new BookCopy();
+        bookCopy.setId(bookCopyId);
+        Book book = new Book();
+        book.setStatus(BookStatus.WITHDRAWING);
+        bookCopy.setBook(book);
+        reservation.setBookCopy(bookCopy);
+
+        when(reservationService.findById(reservationId)).thenReturn(reservation);
+        when(bookCopyService.findByIdForUpdate(bookCopyId)).thenReturn(bookCopy);
+
+        // Act & Assert
+        ResourceConflictException exception = assertThrows(ResourceConflictException.class, () -> {
+            loanService.pickupReservation(reservationId);
+        });
+
+        assertEquals("Book is not available for pickup.", exception.getMessage());
+        assertEquals(BookStatus.WITHDRAWING, bookCopy.getBook().getStatus());
+
+        verify(reservationService).findById(reservationId);
+        verify(bookCopyService).findByIdForUpdate(bookCopyId);
+        verify(entityManager).refresh(reservation);
+        verifyNoInteractions(userService, loanRepository);
+        verifyNoMoreInteractions(reservationService, bookCopyService);
+
+    }
+
+    @Test
+    void shouldThrowExceptionWhenReservationIsNotPendingDuringPickup() {
+        // Arrange
+        Long reservationId = 1L;
+        Long bookCopyId = 2L;
+        Reservation reservation = new Reservation();
+        reservation.setId(reservationId);
+
+        BookCopy bookCopy = new BookCopy();
+        bookCopy.setId(bookCopyId);
+        Book book = new Book();
+        book.setStatus(BookStatus.ACTIVE);
+        bookCopy.setBook(book);
+        reservation.setBookCopy(bookCopy);
+        reservation.setStatus(ReservationStatus.CANCELLED);
+
+        when(reservationService.findById(reservationId)).thenReturn(reservation);
+        when(bookCopyService.findByIdForUpdate(bookCopyId)).thenReturn(bookCopy);
+
+        // Act & Assert
+        ResourceConflictException exception = assertThrows(ResourceConflictException.class, () -> {
+            loanService.pickupReservation(reservationId);
+        });
+
+        assertEquals("Reservation is not pending.", exception.getMessage());
+        assertEquals(ReservationStatus.CANCELLED, reservation.getStatus());
+
+        verify(reservationService).findById(reservationId);
+        verify(bookCopyService).findByIdForUpdate(bookCopyId);
+        verify(entityManager).refresh(reservation);
+        verifyNoInteractions(userService, loanRepository);
+        verifyNoMoreInteractions(reservationService, bookCopyService);
+
+    }
+
+    @Test
+    void shouldThrowExceptionWhenBookCopyIsNotAvailableDuringPickup() {
+
+        // Arrange
+        Long reservationId = 1L;
+        Long bookCopyId = 2L;
+        Reservation reservation = new Reservation();
+        reservation.setId(reservationId);
+
+        BookCopy bookCopy = new BookCopy();
+        bookCopy.setId(bookCopyId);
+        Book book = new Book();
+        book.setStatus(BookStatus.ACTIVE);
+        bookCopy.setBook(book);
+        reservation.setBookCopy(bookCopy);
+        reservation.setStatus(ReservationStatus.PENDING);
+        bookCopy.setAvailability(Availability.CHECKED_OUT);
+
+        when(reservationService.findById(reservationId)).thenReturn(reservation);
+        when(bookCopyService.findByIdForUpdate(bookCopyId)).thenReturn(bookCopy);
+        // Act & Assert
+        ResourceConflictException exception = assertThrows(ResourceConflictException.class, () -> {
+            loanService.pickupReservation(reservationId);
+        });
+
+        assertEquals("Book copy is not available for pickup.", exception.getMessage());
+        assertEquals(Availability.CHECKED_OUT, bookCopy.getAvailability());
+        assertEquals(ReservationStatus.PENDING, reservation.getStatus());
+
+        verify(reservationService).findById(reservationId);
+        verify(bookCopyService).findByIdForUpdate(bookCopyId);
+        verify(entityManager).refresh(reservation);
+        verifyNoInteractions(userService, loanRepository);
+        verifyNoMoreInteractions(reservationService, bookCopyService);
+
+
+    }
+
+    @Test
+    void shouldThrowExceptionWhenActiveLoanExistsDuringPickup() {
+        // Arrange
+        Long reservationId = 1L;
+        Long bookCopyId = 2L;
+        Reservation reservation = new Reservation();
+        reservation.setId(reservationId);
+
+        BookCopy bookCopy = new BookCopy();
+        bookCopy.setId(bookCopyId);
+        Book book = new Book();
+        book.setStatus(BookStatus.ACTIVE);
+        bookCopy.setBook(book);
+        reservation.setBookCopy(bookCopy);
+        reservation.setStatus(ReservationStatus.PENDING);
+        bookCopy.setAvailability(Availability.AVAILABLE);
+        Loan activeLoan = new Loan();
+        activeLoan.setBookCopy(bookCopy);
+        activeLoan.setStatus(LoanStatus.ACTIVE);
+
+        when(reservationService.findById(reservationId)).thenReturn(reservation);
+        when(bookCopyService.findByIdForUpdate(bookCopyId)).thenReturn(bookCopy);
+        when(reservationService.findActiveLoan(bookCopy)).thenReturn(Optional.of(activeLoan));
+
+        // Act & Assert
+        ResourceConflictException exception = assertThrows(ResourceConflictException.class, () -> {
+            loanService.pickupReservation(reservationId);
+        });
+
+        assertEquals("There is an active loan for this book copy.", exception.getMessage());
+        assertEquals(Availability.AVAILABLE, bookCopy.getAvailability());
+        assertEquals(ReservationStatus.PENDING, reservation.getStatus());
+        assertEquals(LoanStatus.ACTIVE, activeLoan.getStatus());
+
+        verify(reservationService).findById(reservationId);
+        verify(bookCopyService).findByIdForUpdate(bookCopyId);
+        verify(reservationService).findActiveLoan(bookCopy);
+        verify(entityManager).refresh(reservation);
+        verifyNoInteractions(userService, loanRepository);
+        verifyNoMoreInteractions(reservationService, bookCopyService);
+
+    }
+
+    @Test
+    void shouldThrowExceptionWhenScheduledPickupDateHasPassed() {
+        // Arrange
+        Long reservationId = 1L;
+        Long bookCopyId = 2L;
+        LocalDate scheduledPickupDate = LocalDate.now().minusDays(1); // Simulate a past date
+
+        Reservation reservation = new Reservation();
+        reservation.setId(reservationId);
+        reservation.setScheduledPickupDate(scheduledPickupDate);
+
+        BookCopy bookCopy = new BookCopy();
+        bookCopy.setId(bookCopyId);
+        Book book = new Book();
+        book.setStatus(BookStatus.ACTIVE);
+        bookCopy.setBook(book);
+        reservation.setBookCopy(bookCopy);
+        reservation.setStatus(ReservationStatus.PENDING);
+        bookCopy.setAvailability(Availability.AVAILABLE);
+
+        when(reservationService.findById(reservationId)).thenReturn(reservation);
+        when(bookCopyService.findByIdForUpdate(bookCopyId)).thenReturn(bookCopy);
+        when(reservationService.findActiveLoan(bookCopy)).thenReturn(Optional.empty());
+        // Act & Assert
+        ResourceConflictException exception = assertThrows(ResourceConflictException.class, () -> {
+            loanService.pickupReservation(reservationId);
+        });
+
+        assertEquals("Cannot pick up reservation. Scheduled pickup date has already passed.", exception.getMessage());
+        assertEquals(Availability.AVAILABLE, bookCopy.getAvailability());
+        assertEquals(ReservationStatus.PENDING, reservation.getStatus());
+        assertEquals(scheduledPickupDate, reservation.getScheduledPickupDate());
+        assertEquals(BookStatus.ACTIVE, bookCopy.getBook().getStatus());
+        assertEquals(bookCopy, reservation.getBookCopy());
+
+        verify(reservationService).findById(reservationId);
+        verify(bookCopyService).findByIdForUpdate(bookCopyId);
+        verify(reservationService).findActiveLoan(bookCopy);
+        verify(entityManager).refresh(reservation);
+        verifyNoInteractions(userService, loanRepository);
+        verifyNoMoreInteractions(reservationService, bookCopyService);
+
+    }
+
+    @Test
+    void shouldThrowExceptionWhenPlannedReturnDateHasExpired() {
+        // Arrange
+        Long reservationId = 1L;
+        Long bookCopyId = 2L;
+        LocalDate today = LocalDate.now();
+
+        Reservation reservation = new Reservation();
+        reservation.setId(reservationId);
+        reservation.setScheduledPickupDate(today);
+        reservation.setPlannedReturnDate(today);
+
+        BookCopy bookCopy = new BookCopy();
+        bookCopy.setId(bookCopyId);
+        Book book = new Book();
+        book.setStatus(BookStatus.ACTIVE);
+        bookCopy.setBook(book);
+        reservation.setBookCopy(bookCopy);
+        reservation.setStatus(ReservationStatus.PENDING);
+        bookCopy.setAvailability(Availability.AVAILABLE);
+
+        when(reservationService.findById(reservationId)).thenReturn(reservation);
+        when(bookCopyService.findByIdForUpdate(bookCopyId)).thenReturn(bookCopy);
+        when(reservationService.findActiveLoan(bookCopy)).thenReturn(Optional.empty());
+
+        // Act & Assert
+
+        ResourceConflictException exception = assertThrows(ResourceConflictException.class, () -> {
+            loanService.pickupReservation(reservationId);
+        });
+
+        assertEquals("Reservation return date has already expired.", exception.getMessage());
+        assertEquals(Availability.AVAILABLE, bookCopy.getAvailability());
+        assertEquals(ReservationStatus.PENDING, reservation.getStatus());
+        assertEquals(today, reservation.getScheduledPickupDate());
+        assertEquals(today, reservation.getPlannedReturnDate());
+
+        verify(reservationService).findById(reservationId);
+        verify(bookCopyService).findByIdForUpdate(bookCopyId);
+        verify(reservationService).findActiveLoan(bookCopy);
+        verify(entityManager).refresh(reservation);
+        verifyNoInteractions(userService, loanRepository);
+        verifyNoMoreInteractions(reservationService, bookCopyService);
+    }
+
+    @Test
+    void shouldThrowExceptionWhenPickupConflictExists() {
+        // Arrange
+        Long reservationId = 1L;
+        Long bookCopyId = 2L;
+        LocalDate today = LocalDate.now();
+        LocalDate plannedReturnDate = today.plusDays(14);
+
+        Reservation reservation = new Reservation();
+        reservation.setId(reservationId);
+        reservation.setScheduledPickupDate(today);
+        reservation.setPlannedReturnDate(plannedReturnDate);
+
+        BookCopy bookCopy = new BookCopy();
+        bookCopy.setId(bookCopyId);
+        Book book = new Book();
+        book.setStatus(BookStatus.ACTIVE);
+        bookCopy.setBook(book);
+        reservation.setBookCopy(bookCopy);
+        reservation.setStatus(ReservationStatus.PENDING);
+        bookCopy.setAvailability(Availability.AVAILABLE);
+
+
+        when(reservationService.findById(reservationId)).thenReturn(reservation);
+        when(bookCopyService.findByIdForUpdate(bookCopyId)).thenReturn(bookCopy);
+        when(reservationService.findActiveLoan(bookCopy)).thenReturn(Optional.empty());
+        when(reservationService.existsPickupConflict(bookCopy.getId(), reservation.getId(), today, plannedReturnDate, ReservationStatus.PENDING))
+                .thenReturn(true);
+        // Act
+        ResourceConflictException exception = assertThrows(ResourceConflictException.class, () -> {
+            loanService.pickupReservation(reservationId);
+        });
+
+        //Assert
+
+        assertEquals("Cannot pick up reservation. There is a conflicting reservation.", exception.getMessage());
+        assertEquals(Availability.AVAILABLE, bookCopy.getAvailability());
+        assertEquals(ReservationStatus.PENDING, reservation.getStatus());
+        assertEquals(today, reservation.getScheduledPickupDate());
+        assertEquals(plannedReturnDate, reservation.getPlannedReturnDate());
+        assertNull(reservation.getActualPickupDate());
+
+        verify(reservationService).findById(reservationId);
+        verify(bookCopyService).findByIdForUpdate(bookCopyId);
+        verify(reservationService).findActiveLoan(bookCopy);
+        verify(entityManager).refresh(reservation);
+        verify(reservationService).existsPickupConflict(
+                bookCopyId,
+                reservationId,
+                today,
+                plannedReturnDate,
+                ReservationStatus.PENDING);
+        verifyNoInteractions(userService, loanRepository);
+        verifyNoMoreInteractions(reservationService, bookCopyService);
+    }
+
+    @Test
+    void shouldPickupReservationSuccessfully() {
+        // Arrange
+        Long reservationId = 1L;
+        Long bookCopyId = 2L;
+        Long userId = 3L;
+        LocalDate today = LocalDate.now();
+        LocalDate plannedReturnDate = today.plusDays(10);
+
+        User user = new User();
+        user.setId(userId);
+
+        Reservation reservation = new Reservation();
+        reservation.setId(reservationId);
+        reservation.setScheduledPickupDate(today);
+        reservation.setPlannedReturnDate(plannedReturnDate);
+        reservation.setUser(user);
+
+        BookCopy bookCopy = new BookCopy();
+        bookCopy.setId(bookCopyId);
+        Book book = new Book();
+        book.setStatus(BookStatus.ACTIVE);
+        bookCopy.setBook(book);
+        reservation.setBookCopy(bookCopy);
+        reservation.setStatus(ReservationStatus.PENDING);
+        bookCopy.setAvailability(Availability.AVAILABLE);
+
+        when(reservationService.findById(reservationId)).thenReturn(reservation);
+        when(bookCopyService.findByIdForUpdate(bookCopyId)).thenReturn(bookCopy);
+        when(reservationService.findActiveLoan(bookCopy)).thenReturn(Optional.empty());
+        when(reservationService.existsPickupConflict(
+                bookCopyId,
+                reservationId,
+                today,
+                plannedReturnDate,
+                ReservationStatus.PENDING))
+                .thenReturn(false);
+
+        // Act
+        Loan loan = loanService.pickupReservation(reservationId);
+
+        // Assert
+
+        assertEquals(ReservationStatus.COMPLETED, reservation.getStatus());
+        assertEquals(Availability.CHECKED_OUT, bookCopy.getAvailability());
+        assertEquals(today, reservation.getActualPickupDate());
+        assertEquals(user, loan.getUser());
+        assertEquals(bookCopy, loan.getBookCopy());
+        assertEquals(plannedReturnDate, loan.getDueDate());
+        assertEquals(LoanStatus.ACTIVE, loan.getStatus());
+
+        assertEquals(today, loan.getLoanDate());
+        assertNull(loan.getReturnDate());
+        assertEquals(today, reservation.getScheduledPickupDate());
+        assertEquals(plannedReturnDate, reservation.getPlannedReturnDate());
+
+        verify(reservationService).findById(reservationId);
+        verify(bookCopyService).findByIdForUpdate(bookCopyId);
+        verify(reservationService).findActiveLoan(bookCopy);
+        verify(entityManager).refresh(reservation);
+        verify(reservationService).existsPickupConflict(
+                bookCopyId,
+                reservationId,
+                today,
+                plannedReturnDate,
+                ReservationStatus.PENDING);
+        verify(loanRepository).save(loan);
+        verifyNoInteractions(userService);
+        verifyNoMoreInteractions(reservationService, bookCopyService, loanRepository);
+
+    }
+
+    @Test
+    void shouldThrowExceptionWhenReservationStatusChangesDuringRefresh() {
+        // Arrange
+        Long reservationId = 1L;
+        Long bookCopyId = 2L;
+        Long userId = 3L;
+        LocalDate today = LocalDate.now();
+        LocalDate plannedReturnDate = today.plusDays(10);
+
+        User user = new User();
+        user.setId(userId);
+
+        Reservation reservation = new Reservation();
+        reservation.setId(reservationId);
+        reservation.setScheduledPickupDate(today);
+        reservation.setPlannedReturnDate(plannedReturnDate);
+        reservation.setUser(user);
+
+        BookCopy bookCopy = new BookCopy();
+        bookCopy.setId(bookCopyId);
+        Book book = new Book();
+        book.setStatus(BookStatus.ACTIVE);
+        bookCopy.setBook(book);
+        reservation.setBookCopy(bookCopy);
+        reservation.setStatus(ReservationStatus.PENDING);
+        bookCopy.setAvailability(Availability.AVAILABLE);
+
+        when(reservationService.findById(reservationId)).thenReturn(reservation);
+        when(bookCopyService.findByIdForUpdate(bookCopyId)).thenReturn(bookCopy);
+
+        doAnswer(invocation -> {
+            reservation.setStatus(ReservationStatus.COMPLETED);
+            return null;
+        }).when(entityManager).refresh(reservation);
+
+        // Act & Assert
+        ResourceConflictException exception = assertThrows(ResourceConflictException.class, () -> {
+            loanService.pickupReservation(reservationId);
+        });
+
+        assertEquals("Reservation is not pending.", exception.getMessage());
+        assertEquals(ReservationStatus.COMPLETED, reservation.getStatus());
+        assertEquals(Availability.AVAILABLE, bookCopy.getAvailability());
+        assertEquals(today, reservation.getScheduledPickupDate());
+        assertEquals(plannedReturnDate, reservation.getPlannedReturnDate());
+        assertEquals(user, reservation.getUser());
+        assertEquals(bookCopy, reservation.getBookCopy());
+        assertNull(reservation.getActualPickupDate());
+
+        verify(reservationService).findById(reservationId);
+        verify(bookCopyService).findByIdForUpdate(bookCopyId);
+        verify(entityManager).refresh(reservation);
+
+        verifyNoInteractions(userService, loanRepository);
+        verifyNoMoreInteractions(reservationService, bookCopyService);
     }
 
 }
