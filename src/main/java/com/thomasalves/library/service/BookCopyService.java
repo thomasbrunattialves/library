@@ -6,8 +6,12 @@ import com.thomasalves.library.dto.BookCopyUpdateDTO;
 import com.thomasalves.library.entities.Book;
 import com.thomasalves.library.entities.BookCopy;
 import com.thomasalves.library.entities.enums.Availability;
+import com.thomasalves.library.entities.enums.LoanStatus;
+import com.thomasalves.library.entities.enums.ReservationStatus;
 import com.thomasalves.library.repository.BookCopyRepository;
 import com.thomasalves.library.service.exception.ObjectNotFoundException;
+import com.thomasalves.library.service.exception.ResourceConflictException;
+import jakarta.transaction.Transactional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -30,7 +34,7 @@ public class BookCopyService {
         return bookCopyRepository.findById(id).orElseThrow(() -> new ObjectNotFoundException("Book copy not found! Id: " + id));
     }
 
-    public BookCopy insert(BookCopyInsertDTO bookCopyInsertDTO){
+    public BookCopy insert(BookCopyInsertDTO bookCopyInsertDTO) {
 
         BookCopy bookCopy = new BookCopy();
 
@@ -44,15 +48,27 @@ public class BookCopyService {
 
     }
 
+    @Transactional
     public void delete(Long id) {
-        BookCopy bk = findById(id);
+        BookCopy bk =  findByIdForUpdate(id);
+        boolean hasActiveLoan = bk.getLoans().stream()
+                .anyMatch(loan -> loan.getStatus() == LoanStatus.ACTIVE);
+
+        boolean hasPendingReservation = bk.getReservations().stream()
+                .anyMatch(reservation ->
+                        reservation.getStatus() == ReservationStatus.PENDING);
+
+        if (hasActiveLoan || hasPendingReservation) {
+            throw new ResourceConflictException(
+                    "Cannot delete book copy with active loans or pending reservations.");
+        }
         bookCopyRepository.delete(bk);
     }
 
-    public void update(Long id,  BookCopyUpdateDTO bookCopyUpdateDTO) {
+    public void update(Long id, BookCopyUpdateDTO bookCopyUpdateDTO) {
         BookCopy bookCopy = findById(id);
         bookCopy.setShelfLocation(bookCopyUpdateDTO.getShelfLocation());
-       bookCopyRepository.save(bookCopy);
+        bookCopyRepository.save(bookCopy);
 
     }
 
