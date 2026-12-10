@@ -1,16 +1,15 @@
 package com.thomasalves.library.service;
 
 import com.thomasalves.library.dto.BookInsertDTO;
-import com.thomasalves.library.entities.Author;
-import com.thomasalves.library.entities.Book;
-import com.thomasalves.library.entities.BookCopy;
-import com.thomasalves.library.entities.BookStatusHistory;
+import com.thomasalves.library.entities.*;
 import com.thomasalves.library.entities.enums.Availability;
 import com.thomasalves.library.entities.enums.BookStatus;
 import com.thomasalves.library.entities.enums.Category;
+import com.thomasalves.library.entities.enums.ReservationStatus;
 import com.thomasalves.library.repository.BookRepository;
 import com.thomasalves.library.repository.BookStatusHistoryRepository;
 import com.thomasalves.library.service.exception.ObjectNotFoundException;
+import com.thomasalves.library.service.exception.ResourceConflictException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -152,14 +151,15 @@ public class BookServiceTest {
 
     @Test
     void shouldReturnFalseWhenBookHasNoCopies() {
-
         book.getCopies().clear();
         boolean isAvailable = bookService.checkAvailability(book);
         assertFalse(isAvailable);
         verifyNoInteractions(bookRepository, authorService, historyRepository);
+
     }
+
     @Test
-    void shouldReturnTrueWhenAtLeastOneCopyIsAvailable(){
+    void shouldReturnTrueWhenAtLeastOneCopyIsAvailable() {
         BookCopy bookCopy1 = new BookCopy();
         bookCopy1.setAvailability(Availability.CHECKED_OUT);
         BookCopy bookCopy2 = new BookCopy();
@@ -174,6 +174,7 @@ public class BookServiceTest {
         verifyNoInteractions(bookRepository, authorService, historyRepository);
 
     }
+
     @Test
     void shouldInsertBookSuccessfully() {
 
@@ -231,8 +232,9 @@ public class BookServiceTest {
         verifyNoInteractions(historyRepository);
         verifyNoMoreInteractions(bookRepository, authorService);
     }
+
     @Test
-    void shouldAssociateAllAuthorsWhenInsertingBook(){
+    void shouldAssociateAllAuthorsWhenInsertingBook() {
         Author author1 = new Author("Joshua Bloch", "American", 1961);
         Author author2 = new Author("James Gosling", "Canadian", 1955);
         Author author3 = new Author("Robert Martin", "American", 1952);
@@ -276,6 +278,391 @@ public class BookServiceTest {
 
     }
 
+    @Test
+    void shouldCreateCopiesCorrectlyWhenInsertingBook() {
+        BookInsertDTO bookInsertDTO = new BookInsertDTO();
+        bookInsertDTO.setTitle("Effective Java");
+        bookInsertDTO.setAuthorIds(Arrays.asList(1L));
+        bookInsertDTO.setCategory(Category.PROGRAMMING);
+        bookInsertDTO.setLanguage("English");
+        bookInsertDTO.setPages(416);
+        bookInsertDTO.setEdition(3);
+        bookInsertDTO.setNumberOfCopies(3);
+        bookInsertDTO.setCoverImageUrl("https://example.com/cover.jpg");
+        bookInsertDTO.setDescription("A comprehensive guide to programming in Java.");
+
+        when(authorService.findById(1L)).thenReturn(new Author("Joshua Bloch", "American", 1961));
+        when(bookRepository.save(any(Book.class))).thenReturn(book);
+
+        Book insertedBook = bookService.insert(bookInsertDTO);
+
+        verify(bookRepository).save(bookCaptor.capture());
+
+        Book capturedBook = bookCaptor.getValue();
+
+        assertSame(book, insertedBook);
+        assertEquals(3, capturedBook.getCopies().size());
+        for (BookCopy copy : capturedBook.getCopies()) {
+            assertEquals(Availability.AVAILABLE, copy.getAvailability());
+            assertSame(capturedBook, copy.getBook());
+            assertNull(copy.getShelfLocation());
+        }
+
+        verify(authorService).findById(1L);
+        verifyNoMoreInteractions(bookRepository, authorService);
+        verifyNoInteractions(historyRepository);
+
+    }
+
+    @Test
+    void shouldThrowExceptionWhenAuthorDoesNotExist() {
+        BookInsertDTO bookInsertDTO = new BookInsertDTO();
+        bookInsertDTO.setTitle("Effective Java");
+        bookInsertDTO.setAuthorIds(Arrays.asList(1L, 99L));
+        bookInsertDTO.setCategory(Category.PROGRAMMING);
+        bookInsertDTO.setLanguage("English");
+        bookInsertDTO.setPages(416);
+        bookInsertDTO.setEdition(3);
+        bookInsertDTO.setNumberOfCopies(3);
+        bookInsertDTO.setCoverImageUrl("https://example.com/cover.jpg");
+        bookInsertDTO.setDescription("A comprehensive guide to programming in Java.");
+
+        when(authorService.findById(1L)).thenReturn(new Author("Joshua Bloch", "American", 1961));
+        when(authorService.findById(99L)).thenThrow(new ObjectNotFoundException("Author not found! Id: " + 99L));
+
+        ObjectNotFoundException exception = assertThrows(ObjectNotFoundException.class, () -> {
+            bookService.insert(bookInsertDTO);
+        });
+
+        assertEquals("Author not found! Id: " + 99L, exception.getMessage());
+        verify(authorService).findById(1L);
+        verify(authorService).findById(99L);
+        verifyNoMoreInteractions(authorService);
+        verifyNoInteractions(bookRepository, historyRepository);
+
+    }
+
+    @Test
+    void shouldRemoveBookWhenAllCopiesAreAvailable() {
+        BookCopy bookCopy1 = new BookCopy();
+        bookCopy1.setAvailability(Availability.AVAILABLE);
+        BookCopy bookCopy2 = new BookCopy();
+        bookCopy2.setAvailability(Availability.AVAILABLE);
+        BookCopy bookCopy3 = new BookCopy();
+        bookCopy3.setAvailability(Availability.AVAILABLE);
+
+        book.getCopies().addAll(Arrays.asList(bookCopy1, bookCopy2, bookCopy3));
+
+        when(bookRepository.findById(1L)).thenReturn(Optional.of(book));
+
+        bookService.delete(1L);
+
+        verify(historyRepository).save(historyCaptor.capture());
+
+        BookStatusHistory capturedHistory = historyCaptor.getValue();
+
+        assertSame(book, capturedHistory.getBook());
+        assertEquals(BookStatus.ACTIVE, capturedHistory.getPreviousStatus());
+        assertEquals(BookStatus.REMOVED, capturedHistory.getNewStatus());
+        assertEquals(BookStatus.REMOVED, book.getStatus());
+        assertEquals("Book withdrawn from circulation", capturedHistory.getReason());
+        assertNotNull(capturedHistory.getChangedAt());
+
+        verify(bookRepository).findById(1L);
+        verify(bookRepository).save(book);
+        verifyNoMoreInteractions(bookRepository, historyRepository);
+        verifyNoInteractions(authorService);
+
+    }
+
+    @Test
+    void shouldSetBookToWithdrawingWhenAnyCopyIsCheckedOut() {
+        BookCopy bookCopy1 = new BookCopy();
+        bookCopy1.setAvailability(Availability.AVAILABLE);
+        BookCopy bookCopy2 = new BookCopy();
+        bookCopy2.setAvailability(Availability.CHECKED_OUT);
+        BookCopy bookCopy3 = new BookCopy();
+        bookCopy3.setAvailability(Availability.AVAILABLE);
+
+        book.getCopies().addAll(Arrays.asList(bookCopy1, bookCopy2, bookCopy3));
+
+        when(bookRepository.findById(1L)).thenReturn(Optional.of(book));
+
+        bookService.delete(1L);
+
+        verify(historyRepository).save(historyCaptor.capture());
+
+        BookStatusHistory capturedHistory = historyCaptor.getValue();
+
+        assertSame(book, capturedHistory.getBook());
+        assertEquals(BookStatus.ACTIVE, capturedHistory.getPreviousStatus());
+        assertEquals(BookStatus.WITHDRAWING, capturedHistory.getNewStatus());
+        assertEquals(BookStatus.WITHDRAWING, book.getStatus());
+        assertEquals("Book withdrawn from circulation", capturedHistory.getReason());
+        assertNotNull(capturedHistory.getChangedAt());
+
+        verify(bookRepository).findById(1L);
+        verify(bookRepository).save(book);
+        verifyNoMoreInteractions(bookRepository, historyRepository);
+        verifyNoInteractions(authorService);
+
+
+    }
+
+    @Test
+    void shouldRemoveBookWhenItHasNoCopies() {
+        book.getCopies().clear();
+        when(bookRepository.findById(1L)).thenReturn(Optional.of(book));
+
+        bookService.delete(1L);
+
+        verify(historyRepository).save(historyCaptor.capture());
+
+        BookStatusHistory capturedHistory = historyCaptor.getValue();
+
+        assertSame(book, capturedHistory.getBook());
+        assertEquals(BookStatus.ACTIVE, capturedHistory.getPreviousStatus());
+        assertEquals(BookStatus.REMOVED, capturedHistory.getNewStatus());
+        assertEquals(BookStatus.REMOVED, book.getStatus());
+        assertEquals("Book withdrawn from circulation", capturedHistory.getReason());
+        assertNotNull(capturedHistory.getChangedAt());
+
+        verify(bookRepository).findById(1L);
+        verify(bookRepository).save(book);
+        verifyNoMoreInteractions(bookRepository, historyRepository);
+        verifyNoInteractions(authorService);
+
+    }
+
+    @Test
+    void shouldThrowExceptionWhenBookIsAlreadyWithdrawing() {
+        book.setStatus(BookStatus.WITHDRAWING);
+        when(bookRepository.findById(1L)).thenReturn(Optional.of(book));
+
+        ResourceConflictException exception = assertThrows(ResourceConflictException.class, () -> {
+            bookService.delete(1L);
+        });
+
+        assertEquals("Book is already being withdrawn or removed.", exception.getMessage());
+
+        verify(bookRepository).findById(1L);
+        assertEquals(BookStatus.WITHDRAWING, book.getStatus());
+        verifyNoMoreInteractions(bookRepository);
+        verifyNoInteractions(authorService, historyRepository);
+    }
+
+    @Test
+    void shouldThrowExceptionWhenBookIsAlreadyRemoved() {
+        book.setStatus(BookStatus.REMOVED);
+        when(bookRepository.findById(1L)).thenReturn(Optional.of(book));
+
+        ResourceConflictException exception = assertThrows(ResourceConflictException.class, () -> {
+            bookService.delete(1L);
+        });
+
+        assertEquals("Book is already being withdrawn or removed.", exception.getMessage());
+
+        verify(bookRepository).findById(1L);
+        assertEquals(BookStatus.REMOVED, book.getStatus());
+        verifyNoMoreInteractions(bookRepository);
+        verifyNoInteractions(authorService, historyRepository);
+    }
+
+    @Test
+    void shouldThrowExceptionWhenDeletingNonexistentBook() {
+        when(bookRepository.findById(1L)).thenReturn(Optional.empty());
+
+        ObjectNotFoundException exception = assertThrows(ObjectNotFoundException.class, () -> {
+            bookService.delete(1L);
+        });
+
+        assertEquals("Book not found! Id: " + 1L, exception.getMessage());
+
+        verify(bookRepository).findById(1L);
+        verifyNoMoreInteractions(bookRepository);
+        verifyNoInteractions(authorService, historyRepository);
+
+    }
+
+    @Test
+    void shouldUpdateBookSuccessfully() {
+
+        Author author = new Author("Joshua Bloch", "American", 1961);
+        when(authorService.findById(1L)).thenReturn(author);
+
+        BookCopy bookCopy = new BookCopy();
+        bookCopy.setBook(book);
+        bookCopy.setAvailability(Availability.AVAILABLE);
+
+        book.getCopies().add(bookCopy);
+
+        BookInsertDTO bookInsertDTO = new BookInsertDTO();
+        bookInsertDTO.setTitle("Updated Title");
+        bookInsertDTO.setAuthorIds(Arrays.asList(1L));
+        bookInsertDTO.setCategory(Category.SCIENCE);
+        bookInsertDTO.setLanguage("French");
+        bookInsertDTO.setPages(500);
+        bookInsertDTO.setEdition(2);
+        bookInsertDTO.setCoverImageUrl("https://example.com/updated_cover.jpg");
+        bookInsertDTO.setDescription("Updated description.");
+
+        when(bookRepository.findById(1L)).thenReturn(Optional.of(book));
+        bookService.update(1L, bookInsertDTO);
+        verify(bookRepository).save(bookCaptor.capture());
+        Book capturedBook = bookCaptor.getValue();
+
+        assertEquals(1, capturedBook.getCopies().size());
+        assertSame(bookCopy, capturedBook.getCopies().get(0));
+        assertEquals("Updated Title", capturedBook.getTitle());
+        assertEquals(1, capturedBook.getAuthors().size());
+        assertSame(author, capturedBook.getAuthors().get(0));
+        assertEquals(Category.SCIENCE, capturedBook.getCategory());
+        assertEquals("French", capturedBook.getLanguage());
+        assertEquals(500, capturedBook.getPages());
+        assertEquals(2, capturedBook.getEdition());
+        assertEquals("https://example.com/updated_cover.jpg", capturedBook.getCoverImageUrl());
+        assertEquals("Updated description.", capturedBook.getDescription());
+        assertSame(book, capturedBook);
+        assertEquals(1L, capturedBook.getId());
+        assertEquals(BookStatus.ACTIVE, capturedBook.getStatus());
+
+        verify(authorService).findById(1L);
+        verify(bookRepository).findById(1L);
+        verifyNoMoreInteractions(bookRepository, authorService);
+        verifyNoInteractions(historyRepository);
+
+    }
+
+    @Test
+    void shouldThrowExceptionWhenUpdatingNonexistentBook() {
+        BookInsertDTO dto = new BookInsertDTO();
+        when(bookRepository.findById(99L)).thenReturn(Optional.empty());
+
+        ObjectNotFoundException exception = assertThrows(ObjectNotFoundException.class, () -> {
+            bookService.update(99L, dto);
+        });
+
+        assertEquals("Book not found! Id: " + 99L, exception.getMessage());
+        verify(bookRepository).findById(99L);
+        verifyNoMoreInteractions(bookRepository);
+        verifyNoInteractions(authorService, historyRepository);
+
+    }
+
+    @Test
+    void shouldThrowExceptionWhenUpdatingBookWithNonexistentAuthor() {
+        BookInsertDTO bookInsertDTO = new BookInsertDTO();
+        bookInsertDTO.setTitle("Updated Title");
+        bookInsertDTO.setAuthorIds(Arrays.asList(1L, 99L));
+        bookInsertDTO.setCategory(Category.SCIENCE);
+        bookInsertDTO.setLanguage("French");
+        bookInsertDTO.setPages(500);
+        bookInsertDTO.setEdition(2);
+        bookInsertDTO.setCoverImageUrl("https://example.com/updated_cover.jpg");
+        bookInsertDTO.setDescription("Updated description.");
+
+        when(bookRepository.findById(1L)).thenReturn(Optional.of(book));
+        when(authorService.findById(1L)).thenReturn(new Author("Joshua Bloch", "American", 1961));
+        when(authorService.findById(99L)).thenThrow(new ObjectNotFoundException("Author not found! Id: " + 99L));
+
+        ObjectNotFoundException exception = assertThrows(ObjectNotFoundException.class, () -> {
+            bookService.update(1L, bookInsertDTO);
+        });
+
+        assertEquals("Author not found! Id: " + 99L, exception.getMessage());
+        assertEquals(BookStatus.ACTIVE, book.getStatus());
+        assertEquals("Clean Code", book.getTitle());
+
+        verify(bookRepository).findById(1L);
+        verify(authorService).findById(1L);
+        verify(authorService).findById(99L);
+        verifyNoMoreInteractions(bookRepository, authorService);
+        verifyNoInteractions(historyRepository);
+
+    }
+
+    @Test
+    void shouldSetBookToWithdrawingWhenAnyCopyHasPendingReservation() {
+        BookCopy bookCopy1 = new BookCopy();
+        bookCopy1.setAvailability(Availability.AVAILABLE);
+        BookCopy bookCopy2 = new BookCopy();
+        bookCopy2.setAvailability(Availability.AVAILABLE);
+        Reservation reservation = new Reservation();
+        reservation.setStatus(ReservationStatus.PENDING);
+        bookCopy2.getReservations().add(reservation);
+
+        book.getCopies().addAll(Arrays.asList(bookCopy1, bookCopy2));
+
+        when(bookRepository.findById(1L)).thenReturn(Optional.of(book));
+
+        bookService.delete(1L);
+
+        verify(historyRepository).save(historyCaptor.capture());
+
+        BookStatusHistory capturedHistory = historyCaptor.getValue();
+
+        assertSame(book, capturedHistory.getBook());
+        assertEquals(BookStatus.ACTIVE, capturedHistory.getPreviousStatus());
+        assertEquals(BookStatus.WITHDRAWING, capturedHistory.getNewStatus());
+        assertEquals(BookStatus.WITHDRAWING, book.getStatus());
+        assertEquals("Book withdrawn from circulation", capturedHistory.getReason());
+        assertEquals(ReservationStatus.PENDING, reservation.getStatus());
+        assertNotNull(capturedHistory.getChangedAt());
+
+        verify(bookRepository).findById(1L);
+        verify(bookRepository).save(book);
+        verifyNoMoreInteractions(bookRepository, historyRepository);
+        verifyNoInteractions(authorService);
+
+    }
+
+    @Test
+    void shouldRemoveBookWhenCopiesHaveOnlyNonPendingReservations() {
+        BookCopy bookCopy1 = new BookCopy();
+        bookCopy1.setAvailability(Availability.AVAILABLE);
+        BookCopy bookCopy2 = new BookCopy();
+        bookCopy2.setAvailability(Availability.AVAILABLE);
+        BookCopy bookCopy3 = new BookCopy();
+        bookCopy3.setAvailability(Availability.AVAILABLE);
+        Reservation reservation1 = new Reservation();
+        reservation1.setStatus(ReservationStatus.COMPLETED);
+        Reservation reservation2 = new Reservation();
+        reservation2.setStatus(ReservationStatus.CANCELLED);
+        Reservation reservation3 = new Reservation();
+        reservation3.setStatus(ReservationStatus.EXPIRED);
+
+        bookCopy1.getReservations().add(reservation1);
+        bookCopy2.getReservations().add(reservation2);
+        bookCopy3.getReservations().add(reservation3);
+
+        book.getCopies().addAll(Arrays.asList(bookCopy1, bookCopy2, bookCopy3));
+
+        when(bookRepository.findById(1L)).thenReturn(Optional.of(book));
+
+        bookService.delete(1L);
+
+        verify(historyRepository).save(historyCaptor.capture());
+
+        BookStatusHistory capturedHistory = historyCaptor.getValue();
+
+        assertEquals(BookStatus.ACTIVE, capturedHistory.getPreviousStatus());
+        assertEquals(BookStatus.REMOVED, capturedHistory.getNewStatus());
+        assertEquals("Book withdrawn from circulation", capturedHistory.getReason());
+        assertSame(book, capturedHistory.getBook());
+        assertEquals(BookStatus.REMOVED, book.getStatus());
+
+        assertEquals(ReservationStatus.COMPLETED, reservation1.getStatus());
+        assertEquals(ReservationStatus.CANCELLED, reservation2.getStatus());
+        assertEquals(ReservationStatus.EXPIRED, reservation3.getStatus());
+
+        assertNotNull(capturedHistory.getChangedAt());
+
+        verify(bookRepository).findById(1L);
+        verify(bookRepository).save(book);
+        verifyNoMoreInteractions(bookRepository, historyRepository);
+        verifyNoInteractions(authorService);
+
+    }
 
 
 }

@@ -5,6 +5,7 @@ import com.thomasalves.library.entities.enums.Category;
 import jakarta.persistence.*;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 
 @Entity
@@ -20,14 +21,14 @@ public class Book {
     private LocalDate addedAt = LocalDate.now();
 
     @OneToMany(mappedBy = "book")
-    private List<BookStatusHistory> statusHistory;
+    private List<BookStatusHistory> statusHistory = new ArrayList<>();
 
 
     @ManyToMany
     @JoinTable(name = "book_author",
             joinColumns = @JoinColumn(name = "book_id"),
             inverseJoinColumns = @JoinColumn(name = "author_id"))
-    private List<Author> authors;
+    private List<Author> authors = new ArrayList<>();
 
     @Column(length = 1000)
     private String coverImageUrl;
@@ -48,7 +49,7 @@ public class Book {
 
     @OneToMany(mappedBy = "book",
             cascade = {CascadeType.PERSIST,  CascadeType.MERGE})
-    private List<BookCopy> copies;
+    private List<BookCopy> copies = new ArrayList<>();
 
 
     @Enumerated(EnumType.STRING)

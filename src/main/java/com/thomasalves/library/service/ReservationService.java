@@ -33,6 +33,9 @@ public class ReservationService {
     @Autowired
     private UserService userService;
 
+    @Autowired
+    private BookService bookService;
+
     @PersistenceContext
     private EntityManager entityManager;
 
@@ -72,8 +75,8 @@ public class ReservationService {
 
         Optional<Reservation> nextReservation = findNextPendingReservation(bookCopyId, scheduledPickupDate);
 
-        if(nextReservation.isPresent()) {
-                reservendDate = nextReservation.get().getScheduledPickupDate().minusDays(1);
+        if (nextReservation.isPresent()) {
+            reservendDate = nextReservation.get().getScheduledPickupDate().minusDays(1);
         }
 
         LocalDate calculatePlannedReturnDate = calculatePlannedReturnDate(scheduledPickupDate.plusDays(14), reservendDate);
@@ -101,8 +104,12 @@ public class ReservationService {
         }
 
         reservation.setStatus(ReservationStatus.CANCELLED);
+
+        bookService.finalizeWithdrawal(copy.getBook());
+
         return reservation;
     }
+
     @Transactional
     public void expireReservations() {
         LocalDate today = LocalDate.now();
@@ -113,7 +120,8 @@ public class ReservationService {
                 );
 
         for (Reservation reservation : expiredReservations) {
-            bookCopyService.findByIdForUpdate(
+
+            BookCopy copy = bookCopyService.findByIdForUpdate(
                     reservation.getBookCopy().getId()
             );
 
@@ -121,8 +129,8 @@ public class ReservationService {
 
             if (reservation.getStatus() == ReservationStatus.PENDING
                     && reservation.getScheduledPickupDate().isBefore(today)) {
-
-                reservation.setStatus(ReservationStatus.EXPIRED);
+                    reservation.setStatus(ReservationStatus.EXPIRED);
+                    bookService.finalizeWithdrawal(copy.getBook());
             }
         }
     }
@@ -175,7 +183,6 @@ public class ReservationService {
     public boolean existsPickupConflict(Long bookCopyId, Long reservationId, LocalDate pickupDate, LocalDate returnDate, ReservationStatus status) {
         return reservationRepository.existsPickupConflict(bookCopyId, reservationId, pickupDate, returnDate, status);
     }
-
 
 
 }

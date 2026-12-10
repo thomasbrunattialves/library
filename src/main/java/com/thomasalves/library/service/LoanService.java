@@ -32,6 +32,8 @@ public class LoanService {
     private UserService userService;
     @Autowired
     private ReservationService reservationService;
+    @Autowired
+    private BookService bookService;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -107,6 +109,8 @@ public class LoanService {
         bookCopy.setAvailability(Availability.AVAILABLE);
         loanRepository.save(loan);
 
+        bookService.finalizeWithdrawal(bookCopy.getBook());
+
         return loan;
 
     }
@@ -117,7 +121,7 @@ public class LoanService {
         Reservation reservation = reservationService.findById(reservationId);
         BookCopy bookCopy = bookCopyService.findByIdForUpdate(reservation.getBookCopy().getId());
         entityManager.refresh(reservation);
-        if (bookCopy.getBook().getStatus() != BookStatus.ACTIVE) {
+        if (bookCopy.getBook().getStatus() == BookStatus.REMOVED) {
             throw new ResourceConflictException(
                     "Book is not available for pickup."
             );

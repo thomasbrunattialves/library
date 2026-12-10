@@ -7,6 +7,7 @@ import com.thomasalves.library.entities.BookCopy;
 import com.thomasalves.library.entities.BookStatusHistory;
 import com.thomasalves.library.entities.enums.Availability;
 import com.thomasalves.library.entities.enums.BookStatus;
+import com.thomasalves.library.entities.enums.ReservationStatus;
 import com.thomasalves.library.repository.BookRepository;
 import com.thomasalves.library.repository.BookStatusHistoryRepository;
 import com.thomasalves.library.service.exception.ObjectNotFoundException;
@@ -40,10 +41,15 @@ public class BookService {
         return bookRepository.findById(id).orElseThrow(() -> new ObjectNotFoundException("Book not found! Id: " + id ));
     }
 
-    public boolean checkAvailability(Book book )  {
+    public boolean checkAvailability(Book book) {
 
-        return book.getCopies().stream().anyMatch(copy -> copy.getAvailability() == Availability.AVAILABLE);
+        if (book.getStatus() != BookStatus.ACTIVE) {
+            return false;
+        }
 
+        return book.getCopies().stream()
+                .anyMatch(copy ->
+                        copy.getAvailability() == Availability.AVAILABLE);
     }
 
     public Book insert(BookInsertDTO book) {
@@ -90,17 +96,10 @@ public class BookService {
         if(previousStatus == BookStatus.WITHDRAWING || previousStatus == BookStatus.REMOVED){
             throw new ResourceConflictException("Book is already being withdrawn or removed.");
         }
-        List <Availability> availabilities = new ArrayList<>();
-
-        for(int i = 0; i < book.getCopies().size(); i++){
-            BookCopy copy = book.getCopies().get(i);
-            availabilities.add(copy.getAvailability());
-        }
-        if(availabilities.stream().allMatch(availability -> availability == Availability.AVAILABLE)){
-            book.setStatus(BookStatus.REMOVED);
-        }
-        else{
+        if (hasPendingOperations(book)) {
             book.setStatus(BookStatus.WITHDRAWING);
+        } else {
+            book.setStatus(BookStatus.REMOVED);
         }
         bookRepository.save(book);
         BookStatus newStatus = book.getStatus();
@@ -120,16 +119,14 @@ public class BookService {
 
     private void updateData(Book book, BookInsertDTO bIDto){
 
-        book.setTitle(bIDto.getTitle());
 
         List<Author> authors = new ArrayList<>();
 
         for( Long id : bIDto.getAuthorIds()){
             authors.add(authorService.findById(id));
         }
-
+        book.setTitle(bIDto.getTitle());
         book.setAuthors(authors);
-
         book.setCategory(bIDto.getCategory());
         book.setLanguage(bIDto.getLanguage());
         book.setPages(bIDto.getPages());
@@ -137,6 +134,43 @@ public class BookService {
         book.setCoverImageUrl(bIDto.getCoverImageUrl());
         book.setDescription(bIDto.getDescription());
 
+    }
+
+    private boolean hasPendingOperations(Book book) {
+        boolean hasCheckedOutCopies = book.getCopies().stream()
+                .anyMatch(copy ->
+                        copy.getAvailability() == Availability.CHECKED_OUT);
+
+        boolean hasPendingReservations = book.getCopies().stream()
+                .flatMap(copy -> copy.getReservations().stream())
+                .anyMatch(reservation ->
+                        reservation.getStatus() == ReservationStatus.PENDING);
+
+        return hasCheckedOutCopies || hasPendingReservations;
+    }
+
+    @Transactional
+    public void finalizeWithdrawal(Book book) {
+
+        if (book.getStatus() != BookStatus.WITHDRAWING) {
+            return;
+        }
+
+        if (hasPendingOperations(book)) {
+            return;
+        }
+
+        book.setStatus(BookStatus.REMOVED);
+        bookRepository.save(book);
+
+        BookStatusHistory history = new BookStatusHistory(
+                book,
+                BookStatus.WITHDRAWING,
+                BookStatus.REMOVED,
+                "Book withdrawal completed"
+        );
+
+        historyRepository.save(history);
     }
 
 
