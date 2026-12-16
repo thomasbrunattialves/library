@@ -1,6 +1,7 @@
 package com.thomasalves.library.service;
 
 import com.thomasalves.library.entities.*;
+import com.thomasalves.library.entities.enums.Availability;
 import com.thomasalves.library.entities.enums.BookStatus;
 import com.thomasalves.library.entities.enums.LoanStatus;
 import com.thomasalves.library.entities.enums.ReservationStatus;
@@ -33,6 +34,9 @@ public class ReservationServiceTest {
 
     @Mock
     private UserService userService;
+
+    @Mock
+    private BookService bookService;
 
     @Mock
     private EntityManager entityManager;
@@ -131,7 +135,7 @@ public class ReservationServiceTest {
     }
 
     @Test
-    void shouldThrowExceptionWhenBookIsNotActive() {
+    void shouldThrowExceptionWhenBookIsWithdrawing() {
         // Arrange
         Long userId = 1L;
         Long bookCopyId = 1L;
@@ -143,12 +147,12 @@ public class ReservationServiceTest {
         BookCopy bookCopy = new BookCopy();
         bookCopy.setId(bookCopyId);
 
+        when(userService.findById(userId)).thenReturn(user);
         book.setStatus(BookStatus.WITHDRAWING);
         bookCopy.setBook(book);
 
         LocalDate scheduledPickupDate = LocalDate.now().plusDays(1);
         when(bookCopyService.findByIdForUpdate(bookCopyId)).thenReturn(bookCopy);
-        when(userService.findById(userId)).thenReturn(user);
 
         //Act
         ResourceConflictException exception = assertThrows(ResourceConflictException.class, () -> {
@@ -159,7 +163,15 @@ public class ReservationServiceTest {
         assertEquals("Book is not available for reservation.", exception.getMessage());
         verify(bookCopyService).findByIdForUpdate(bookCopyId);
         verify(userService).findById(userId);
-        verify(reservationRepository, never()).save(any());
+        assertEquals(BookStatus.WITHDRAWING, book.getStatus());
+
+        verifyNoInteractions(
+                reservationRepository,
+                entityManager,
+                bookService
+        );
+
+        verifyNoMoreInteractions(bookCopyService, userService);
     }
 
     @Test
@@ -621,6 +633,9 @@ public class ReservationServiceTest {
 
         BookCopy bookCopy = new BookCopy();
         bookCopy.setId(bookCopyId);
+        Book book = new Book();
+        book.setStatus(BookStatus.WITHDRAWING);
+        bookCopy.setBook(book);
         reservation.setBookCopy(bookCopy);
 
         when(reservationRepository.findById(reservationId)).thenReturn(Optional.of(reservation));
@@ -630,12 +645,23 @@ public class ReservationServiceTest {
         Reservation result = service.cancelReservation(reservationId);
 
         // Assert
+        assertSame(reservation, result);
         assertEquals(ReservationStatus.CANCELLED, result.getStatus());
         assertEquals(reservationId, result.getId());
 
         verify(reservationRepository).findById(reservationId);
         verify(bookCopyService).findByIdForUpdate(bookCopyId);
         verify(entityManager).refresh(reservation);
+        verify(bookService).finalizeWithdrawal(book);
+
+        verifyNoInteractions(userService);
+
+        verifyNoMoreInteractions(
+                reservationRepository,
+                bookCopyService,
+                entityManager,
+                bookService
+        );
 
     }
 
@@ -664,6 +690,14 @@ public class ReservationServiceTest {
         verify(reservationRepository).findById(reservationId);
         verify(bookCopyService).findByIdForUpdate(bookCopyId);
         verify(entityManager).refresh(reservation);
+
+        verifyNoInteractions(bookService, userService);
+
+        verifyNoMoreInteractions(
+                reservationRepository,
+                bookCopyService,
+                entityManager
+        );
     }
     @Test
     void shouldThrowExceptionWhenCancelingNonexistentReservation() {
@@ -688,6 +722,9 @@ public class ReservationServiceTest {
 
         BookCopy bookCopy = new BookCopy();
         bookCopy.setId(bookCopyId);
+        Book book = new Book();
+        book.setStatus(BookStatus.WITHDRAWING);
+        bookCopy.setBook(book);
 
         Reservation reservation = new Reservation();
         reservation.setId(reservationId);
@@ -711,7 +748,14 @@ public class ReservationServiceTest {
         );
         verify(bookCopyService).findByIdForUpdate(bookCopyId);
         verify(entityManager).refresh(reservation);
-        verifyNoMoreInteractions(reservationRepository, bookCopyService, entityManager);
+        verify(bookService).finalizeWithdrawal(book);
+        verifyNoInteractions(userService);
+        verifyNoMoreInteractions(
+                reservationRepository,
+                bookCopyService,
+                entityManager,
+                bookService
+        );
 
 
     }
@@ -730,7 +774,14 @@ public class ReservationServiceTest {
                 ReservationStatus.PENDING, today
         );
 
-        verifyNoInteractions(bookCopyService, entityManager);
+        verifyNoInteractions(
+                bookCopyService,
+                entityManager,
+                bookService,
+                userService
+        );
+
+        verifyNoMoreInteractions(reservationRepository);
 
     }
 
@@ -766,6 +817,7 @@ public class ReservationServiceTest {
         );
         verify(bookCopyService).findByIdForUpdate(bookCopyId);
         verify(entityManager).refresh(reservation);
+        verifyNoInteractions(bookService, userService);
         verifyNoMoreInteractions(reservationRepository, bookCopyService, entityManager);
     }
     @Test
@@ -804,6 +856,7 @@ public class ReservationServiceTest {
         );
         verify(bookCopyService).findByIdForUpdate(bookCopyId);
         verify(entityManager).refresh(reservation);
+        verifyNoInteractions(bookService, userService);
         verifyNoMoreInteractions(reservationRepository, bookCopyService, entityManager);
 
     }
@@ -957,5 +1010,53 @@ public class ReservationServiceTest {
         verify(reservationRepository).findById(reservationId);
         verify(bookCopyService).findByIdForUpdate(bookCopyId);
         verify(entityManager).refresh(reservation);
+        verifyNoInteractions(bookService, userService);
+        verifyNoMoreInteractions(
+                reservationRepository,
+                bookCopyService,
+                entityManager
+        );
+    }
+    @Test
+    void shouldThrowExceptionWhenBookIsRemoved() {
+        // Arrange
+        Long bookCopyId = 1L;
+        Long userId = 1L;
+
+        LocalDate today = LocalDate.now().plusDays(1);
+
+        Book book = new Book();
+        book.setStatus(BookStatus.REMOVED);
+
+        BookCopy bookCopy = new BookCopy();
+        bookCopy.setId(bookCopyId);
+        bookCopy.setAvailability(Availability.AVAILABLE);
+
+        bookCopy.setBook(book);
+        User user  = new User();
+        user.setId(userId);
+
+        when(userService.findById(userId)).thenReturn(user);
+        when(bookCopyService.findByIdForUpdate(bookCopyId)).thenReturn(bookCopy);
+
+        ResourceConflictException exception = assertThrows(ResourceConflictException.class, () -> {
+            service.reservation(userId, bookCopyId, today);
+        });
+
+        assertEquals("Book is not available for reservation.", exception.getMessage());
+        assertEquals(BookStatus.REMOVED, book.getStatus());
+        assertEquals(Availability.AVAILABLE, bookCopy.getAvailability());
+
+        verify(userService).findById(userId);
+        verify(bookCopyService).findByIdForUpdate(bookCopyId);
+
+        verifyNoInteractions(
+                reservationRepository,
+                entityManager,
+                bookService
+        );
+
+        verifyNoMoreInteractions(userService, bookCopyService);
+
     }
 }
