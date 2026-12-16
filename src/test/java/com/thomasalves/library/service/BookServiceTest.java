@@ -663,6 +663,115 @@ public class BookServiceTest {
         verifyNoInteractions(authorService);
 
     }
+    @Test
+    void shouldFinalizeWithdrawalWhenNoPendingOperationsExist() {
+        book.setStatus(BookStatus.WITHDRAWING);
+        BookCopy bookCopy1 = new BookCopy();
+        bookCopy1.setAvailability(Availability.AVAILABLE);
+        book.getCopies().add(bookCopy1);
+
+        bookService.finalizeWithdrawal(book);
+        verify(historyRepository).save(historyCaptor.capture());
+        BookStatusHistory history = historyCaptor.getValue();
+
+        assertEquals(BookStatus.REMOVED, book.getStatus());
+
+        assertSame(book, history.getBook());
+        assertEquals(BookStatus.WITHDRAWING, history.getPreviousStatus());
+        assertEquals(BookStatus.REMOVED, history.getNewStatus());
+        assertEquals("Book withdrawal completed", history.getReason());
+        assertNotNull(history.getChangedAt());
+        verify(bookRepository).save(book);
+        verifyNoInteractions(authorService);
+        verifyNoMoreInteractions(bookRepository, historyRepository);
+
+    }
+    @Test
+    void shouldNotFinalizeWithdrawalWhenAnyCopyIsCheckedOut() {
+        book.setStatus(BookStatus.WITHDRAWING);
+        BookCopy bookCopy1 = new BookCopy();
+        bookCopy1.setAvailability(Availability.AVAILABLE);
+        BookCopy bookCopy2 = new BookCopy();
+        bookCopy2.setAvailability(Availability.CHECKED_OUT);
+        book.getCopies().addAll(Arrays.asList(bookCopy1, bookCopy2));
+
+        bookService.finalizeWithdrawal(book);
+
+        assertEquals(BookStatus.WITHDRAWING, book.getStatus());
+        verifyNoInteractions(bookRepository, historyRepository, authorService);
+    }
+    @Test
+    void shouldNotFinalizeWithdrawalWhenAnyCopyHasPendingReservation() {
+        book.setStatus(BookStatus.WITHDRAWING);
+        BookCopy bookCopy1 = new BookCopy();
+        bookCopy1.setAvailability(Availability.AVAILABLE);
+        BookCopy bookCopy2 = new BookCopy();
+        bookCopy2.setAvailability(Availability.AVAILABLE);
+        Reservation reservation = new Reservation();
+        reservation.setStatus(ReservationStatus.PENDING);
+        bookCopy2.getReservations().add(reservation);
+
+        book.getCopies().addAll(Arrays.asList(bookCopy1, bookCopy2));
+
+        bookService.finalizeWithdrawal(book);
+
+        assertEquals(BookStatus.WITHDRAWING, book.getStatus());
+        assertEquals(ReservationStatus.PENDING, reservation.getStatus());
+        verifyNoInteractions(bookRepository, historyRepository, authorService);
+
+    }
+    @Test
+    void shouldNotFinalizeWithdrawalWhenBookIsActive() {
+        book.setStatus(BookStatus.ACTIVE);
+        BookCopy bookCopy1 = new BookCopy();
+        bookCopy1.setAvailability(Availability.AVAILABLE);
+        book.getCopies().add(bookCopy1);
+
+        bookService.finalizeWithdrawal(book);
+
+        assertEquals(BookStatus.ACTIVE, book.getStatus());
+        verifyNoInteractions(bookRepository, historyRepository, authorService);
+
+    }
+    @Test
+    void shouldNotFinalizeWithdrawalWhenBookIsAlreadyRemoved() {
+        book.setStatus(BookStatus.REMOVED);
+        BookCopy bookCopy1 = new BookCopy();
+        bookCopy1.setAvailability(Availability.AVAILABLE);
+        book.getCopies().add(bookCopy1);
+
+        bookService.finalizeWithdrawal(book);
+
+        assertEquals(BookStatus.REMOVED, book.getStatus());
+        verifyNoInteractions(bookRepository, historyRepository, authorService);
+
+    }
+    @Test
+    void shouldReturnFalseWhenBookIsWithdrawing() {
+        book.setStatus(BookStatus.WITHDRAWING);
+        BookCopy bookCopy1 = new BookCopy();
+        bookCopy1.setAvailability(Availability.AVAILABLE);
+        book.getCopies().add(bookCopy1);
+
+        boolean hasPendingOperations = bookService.checkAvailability(book);
+
+        assertFalse(hasPendingOperations);
+        verifyNoInteractions(bookRepository, historyRepository, authorService);
+
+    }
+    @Test
+    void shouldReturnFalseWhenBookIsRemoved() {
+        book.setStatus(BookStatus.REMOVED);
+        BookCopy bookCopy1 = new BookCopy();
+        bookCopy1.setAvailability(Availability.AVAILABLE);
+        book.getCopies().add(bookCopy1);
+
+        boolean hasPendingOperations = bookService.checkAvailability(book);
+
+        assertFalse(hasPendingOperations);
+        verifyNoInteractions(bookRepository, historyRepository, authorService);
+
+    }
 
 
 }
