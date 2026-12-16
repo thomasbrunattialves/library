@@ -2,8 +2,8 @@ package com.thomasalves.library.entities;
 
 import jakarta.persistence.*;
 
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 
 @Entity
 @Table(name = "tb_author")
@@ -17,8 +17,7 @@ public class Author {
     private Integer birthYear;
 
     @ManyToMany (mappedBy =  "authors")
-    private List<Book> books;
-
+    private List<Book> books = new ArrayList<>();
 
     public Author(){
 
@@ -72,13 +71,14 @@ public class Author {
 
     @Override
     public boolean equals(Object o) {
+        if (this == o) return true;
         if (o == null || getClass() != o.getClass()) return false;
         Author author = (Author) o;
-        return Objects.equals(id, author.id);
+        return id != null && id.equals(author.id);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hashCode(id);
+        return getClass().hashCode();
     }
 }
