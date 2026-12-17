@@ -50,7 +50,7 @@ public class ReservationService {
     @Transactional
     public Reservation reservation(Long userId, Long bookCopyId, LocalDate scheduledPickupDate) {
         BookCopy copy = bookCopyService.findByIdForUpdate(bookCopyId);
-        User user = userService.findById(userId);
+        User user = userService.findActiveUserById(userId);
 
         if (copy.getBook().getStatus() != BookStatus.ACTIVE) {
             throw new ResourceConflictException("Book is not available for reservation.");

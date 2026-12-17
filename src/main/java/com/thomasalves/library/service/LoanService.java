@@ -40,7 +40,7 @@ public class LoanService {
 
     @Transactional
     public Loan loan(Long bookCopyId, Long userId) {
-        User user = userService.findById(userId);
+        User user = userService.findActiveUserById(userId);
         BookCopy bookCopy = bookCopyService.findByIdForUpdate(bookCopyId);
 
         LocalDate today = LocalDate.now();
@@ -130,6 +130,9 @@ public class LoanService {
         if(reservation.getStatus() != ReservationStatus.PENDING) {
             throw new ResourceConflictException("Reservation is not pending.");
         }
+        User user = userService.findActiveUserById(
+                reservation.getUser().getId()
+        );
         if (bookCopy.getAvailability() != Availability.AVAILABLE) {
             throw new ResourceConflictException(
                     "Book copy is not available for pickup."
@@ -160,7 +163,7 @@ public class LoanService {
 
 
 
-        Loan loan = new Loan(reservation.getUser(), bookCopy, reservation.getPlannedReturnDate());
+        Loan loan = new Loan(user, bookCopy, reservation.getPlannedReturnDate());
         reservation.setStatus(ReservationStatus.COMPLETED);
         reservation.setActualPickupDate(today);
         bookCopy.setAvailability(Availability.CHECKED_OUT);

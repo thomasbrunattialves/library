@@ -1,5 +1,6 @@
 package com.thomasalves.library.entities;
 
+import com.thomasalves.library.entities.enums.UserStatus;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -26,8 +27,14 @@ public class User {
     @Past
     private LocalDate birthDate;
 
+    @NotNull
+    @Column(nullable = false)
+    @Enumerated(EnumType.STRING)
+    private UserStatus status = UserStatus.ACTIVE;
+
     @NotBlank
     @Email
+    @Column(nullable = false, unique = true)
     private String email;
     private String phone;
     private String address;
@@ -114,6 +121,14 @@ public class User {
 
     public void setLoans(Loan loans) {
         this.loans.add(loans);
+    }
+
+    public UserStatus getStatus() {
+        return status;
+    }
+
+    public void setStatus(UserStatus status) {
+        this.status = status;
     }
 
 
